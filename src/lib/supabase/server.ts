@@ -1,11 +1,15 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import type { CookieOptions } from "@supabase/ssr";
 
 import type { Database } from "@/lib/db/types";
 import { getSupabasePublicKey, hasSupabaseEnv } from "@/lib/supabase/config";
+import { createAuthRetryFetch } from "@/lib/supabase/auth-fetch";
 
-export async function createServerSupabaseClient() {
+// Un solo cliente por pedido: si el acceso venció, la sesión se renueva una vez para toda la
+// página en lugar de una vez por consulta (renovaciones simultáneas que el servidor rechaza).
+export const createServerSupabaseClient = cache(async function createServerSupabaseClient() {
   if (!hasSupabaseEnv()) {
     throw new Error("Supabase environment variables are missing.");
   }
@@ -16,6 +20,7 @@ export async function createServerSupabaseClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     getSupabasePublicKey()!,
     {
+      global: { fetch: createAuthRetryFetch() },
       cookies: {
         getAll() {
           return cookieStore.getAll();
@@ -32,4 +37,4 @@ export async function createServerSupabaseClient() {
       }
     }
   );
-}
+});

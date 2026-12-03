@@ -25,6 +25,11 @@ La red privada de Railway entrega direcciones IPv6, así que cada servicio tiene
 
 Realtime, Supavisor e Imgproxy no se instalaron: la mesa del taller consulta cada 25 segundos y no intenta conectarse al tiempo real salvo que `NEXT_PUBLIC_SUPABASE_REALTIME=on`; la aplicación no usa los otros dos.
 
+## Inicio de sesión
+
+- `GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL=10` en Gotrue Auth, como en Supabase en la nube. Sin esto (el valor por defecto de la instalación propia es 0), cuando varias ventanas o consultas renuevan la sesión a la vez el servidor rechaza las demás o cierra la sesión, y las páginas fallan con "permission denied".
+- La aplicación usa un solo cliente de Supabase por pedido y reintenta la renovación cuando el servidor responde 409 (`src/lib/supabase/auth-fetch.ts`).
+
 ## Claves
 
 Todos los secretos de la base salen de un único `ROOT_SECRET`, guardado como variable en Railway. La aplicación recibe `SUPABASE_ROOT_SECRET` como referencia a esa variable y `scripts/railway/with-supabase-keys.mjs` calcula la clave anónima al construir y al arrancar, con la misma derivación que los servicios de la base. Ninguna clave se copia a mano ni queda en el repositorio.
