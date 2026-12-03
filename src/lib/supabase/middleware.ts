@@ -5,6 +5,7 @@ import type { CookieOptions } from "@supabase/ssr";
 import type { Database } from "@/lib/db/types";
 import { getSupabasePublicKey, hasSupabaseEnv } from "@/lib/supabase/config";
 import { isSupabaseAuthRateLimitError } from "@/lib/supabase/auth-errors";
+import { createAuthRetryFetch } from "@/lib/supabase/auth-fetch";
 import { getLegacyRepairQrId } from "@/features/repairs-access/repair-qr-links";
 
 function hasSupabaseAuthCookie(request: NextRequest) {
@@ -75,6 +76,7 @@ export async function updateSession(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     getSupabasePublicKey()!,
     {
+      global: { fetch: createAuthRetryFetch() },
       cookies: {
         getAll() {
           return request.cookies.getAll();
