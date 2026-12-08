@@ -18,7 +18,7 @@ El sistema de gestión corre entero en el proyecto **chetech** del workspace **C
 | Postgrest | La API REST que usa la aplicación. |
 | Supabase Storage | Archivos de las órdenes y de la tienda, guardados en el bucket `S3` del proyecto. |
 | Envoy | Puerta de entrada: es la dirección de `NEXT_PUBLIC_SUPABASE_URL`. |
-| Supabase Studio y Postgres Meta | Panel para mirar tablas y correr SQL. Apagados de uso diario (ver "Gasto"). |
+| Supabase Studio y Postgres Meta | Panel para mirar tablas y correr SQL. Apagados, sin despliegue activo (ver "Gasto"). |
 | Migracion Supabase | Tarea de una sola vez que copió la base y los archivos desde Supabase (`scripts/railway/migrator`). |
 
 La red privada de Railway entrega direcciones IPv6, así que cada servicio tiene que escuchar en IPv6. PostgREST escucha solo en IPv4 por defecto: necesita `PGRST_SERVER_HOST=*6`; sin eso Envoy responde 503 a todo lo que va a `/rest/v1`.
@@ -39,13 +39,13 @@ Todos los secretos de la base salen de un único `ROOT_SECRET`, guardado como va
 - Railway no agrega cabeceras de seguridad: las define `next.config.ts` (HSTS, marco solo propio, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) y oculta `X-Powered-By`.
 
 - Origen: este repositorio. Se construye y arranca a través de `with-supabase-keys.mjs`, y Railway controla `/api/health`, que responde sin consultar la base.
-- Una réplica y **Serverless** activado: si nadie usa el sistema durante un rato, se duerme y deja de consumir; el primer pedido después tarda unos segundos más.
+- Una réplica y **Serverless** activado: si nadie usa el sistema durante un rato, se duerme y deja de consumir; el primer pedido después tarda unos segundos más y puede fallar una vez (se recarga). La mesa del taller consulta cada 25 segundos solo con la pestaña visible, así que una pestaña abierta y a la vista la mantiene despierta. Hasta el 08/12/2026 el ajuste estaba apagado en Railway y la aplicación no se dormía nunca.
 - Variables: `NEXT_PUBLIC_SUPABASE_URL` (dirección pública de Envoy), `SUPABASE_ROOT_SECRET` (referencia), `NEXT_PUBLIC_APP_URL=https://gestion.chetechstore.com` (QR y enlaces de los comprobantes) y `NEXT_TELEMETRY_DISABLED=1`.
 - Opcionales: las de ARCA y las de WhatsApp (ver `.env.example`). Fuera del entorno `production` de Railway, WhatsApp nunca envía mensajes.
 
 ## Migraciones de esquema
 
-La base de Railway no tiene el historial `supabase_migrations` (la copia trajo solo los esquemas `public`, `private` y `document_access`). Las migraciones nuevas se escriben igual que antes (`supabase/migrations/`) y se aplican desde el editor SQL de Studio, en orden (primero hay que encenderlo, ver "Gasto"). El historial completo sigue en Supabase para `db:export-migrations`.
+La base de Railway no tiene el historial `supabase_migrations` (la copia trajo solo los esquemas `public`, `private` y `document_access`). Las migraciones nuevas se escriben igual que antes (`supabase/migrations/`) y se aplican desde el editor SQL de Studio, en orden (primero hay que encenderlo, ver "Usar Studio"). El historial completo sigue en Supabase para `db:export-migrations`.
 
 ## La copia desde Supabase
 
@@ -53,12 +53,27 @@ La base de Railway no tiene el historial `supabase_migrations` (la copia trajo s
 
 ## Gasto
 
-- Límites del workspace (**Workspace → Usage → Set limits**): aviso por correo a los USD 20 y corte a los USD 30. Al llegar al corte Railway apaga los servicios. El plan Pro ya incluye USD 20 de uso por mes.
-- Topes por servicio (memoria / CPU), con margen sobre lo que usan: aplicación 0,75 GB / 1; Postgres 1 GB / 1; PostgREST y Storage 0,5 GB / 0,5; GoTrue y Envoy 0,25 GB / 0,5; Studio 0,5 GB / 0,5; Postgres Meta 0,25 GB / 0,5. Railway cobra lo que se usa, no el tope: el tope solo evita que un error dispare el consumo.
-- La aplicación, Studio y Postgres Meta tienen **Serverless**: se duermen cuando no reciben pedidos.
-- Studio y Postgres Meta no están conectados a Envoy (`STUDIO_HOST` y `META_HOST` valen `not_present`), así Envoy no los despierta cada 5 segundos con sus controles y quedan dormidos. No se borran porque Studio guarda el `ROOT_SECRET` del que leen los demás servicios.
-- Para usar Studio (por ejemplo, para aplicar una migración): en Envoy, volver a poner `STUDIO_HOST=${{"Supabase Studio".RAILWAY_PRIVATE_DOMAIN}}` y `META_HOST=${{"Postgres Meta".RAILWAY_PRIVATE_DOMAIN}}`, entrar por la dirección de Envoy con el usuario del panel y, al terminar, volver a `not_present`.
+- Límites del workspace (**Workspace → Usage → Set limits**): aviso por correo a los USD 20 y corte a los USD 30. Al llegar al corte Railway apaga **todos** los servicios del workspace hasta el ciclo siguiente. El plan Pro cobra USD 20 por mes e incluye USD 20 de uso: mientras el uso quede por debajo, la factura es USD 20.
+- El ciclo de facturación del workspace va del 18 de cada mes al 18 del siguiente.
+- Casi todo el gasto es memoria encendida las 24 horas. Ajustes del 08/12/2026 para bajarla:
+  - **PostgREST**: `GHCRTS=-N2 -A4m`. Sin esto el runtime de Haskell abre un hilo y una zona de memoria por cada núcleo del servidor de Railway (no del contenedor) y ocupaba 0,40 GB; con dos hilos, unos 0,02 GB.
+  - **Envoy**: arranca con `--concurrency 2` (comando de inicio `/usr/local/bin/supabase-secrets --service gateway -- /docker-entrypoint.sh --concurrency 2`). Por defecto abre un trabajador por núcleo del servidor; pasó de 0,17 GB a 0,05 GB.
+  - **Storage**: `NODE_OPTIONS=--max-old-space-size=160`.
+  - **Studio y Postgres Meta**: sin despliegue activo (ver "Usar Studio").
+  - La tienda (servicio `Tienda`) y la aplicación tienen **Serverless**.
+- Topes por servicio (memoria / CPU), con margen sobre lo que usan: aplicación y tienda 0,75 GB / 1; Postgres 1 GB / 1; PostgREST y Storage 0,5 GB / 0,5; GoTrue y Envoy 0,25 GB / 0,5. Railway cobra lo que se usa, no el tope: el tope solo evita que un error dispare el consumo.
 - La tarea de copia no consume: terminó y no queda corriendo.
+- Este repositorio es público: GitHub Actions no cobra sus minutos.
+
+**Cambiar variables de un servicio de la plantilla de Supabase.** Al guardar una variable, Railway vuelve a construir el servicio desde la rama `main` de la plantilla (`6ixfalls/supabase`), que puede traer versiones nuevas (así PostgREST pasó de 14.12 a 14.18 el 08/12/2026). Para cambiar solo la variable: guardarla sin desplegar (en el panel, cerrar el aviso de cambios sin aplicar; por la API, `skipDeploys`) y después **Redeploy** del último despliegue, que usa la misma versión.
+
+### Usar Studio
+
+Studio y Postgres Meta están apagados. No se borran: Studio guarda el `ROOT_SECRET` del que leen los demás servicios, y sus variables siguen vigentes aunque no corra. Para aplicar una migración:
+
+1. En cada uno, **Deployments → ⋮ → Redeploy** del último despliegue.
+2. En Envoy, poner `STUDIO_HOST=${{"Supabase Studio".RAILWAY_PRIVATE_DOMAIN}}` y `META_HOST=${{"Postgres Meta".RAILWAY_PRIVATE_DOMAIN}}` y entrar por la dirección de Envoy con el usuario del panel.
+3. Al terminar: Envoy otra vez con `not_present` en las dos y, en Studio y Postgres Meta, **⋮ → Remove** sobre el despliegue activo. Despiertos gastan aunque nadie los use.
 
 ## Respaldo
 
