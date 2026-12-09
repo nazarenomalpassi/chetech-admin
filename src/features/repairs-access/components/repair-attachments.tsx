@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MAX_REPAIR_IMAGE_BYTES } from "../attachments";
+import { fitsUploadLimit, shrinkRepairPhoto } from "../shrink-photo";
 
 type Photo = { id: string; file_name: string; created_at: string };
 export function RepairAttachments({ orderId }: { orderId: string }) {
@@ -33,14 +34,20 @@ export function RepairAttachments({ orderId }: { orderId: string }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const file = data.get("file");
-    if (!(file instanceof File) || file.size > MAX_REPAIR_IMAGE_BYTES) {
-      setMessage("Selecciona una foto JPG, PNG o WebP de hasta 4 MB.");
+    const picked = data.get("file");
+    if (!(picked instanceof File) || picked.size === 0) {
+      setMessage("Seleccioná una foto JPG, PNG o WebP.");
       return;
     }
     setPending(true);
     setMessage("");
     try {
+      const file = await shrinkRepairPhoto(picked);
+      if (!fitsUploadLimit(file))
+        throw new Error(
+          `La foto pesa más de ${MAX_REPAIR_IMAGE_BYTES / 1024 / 1024} MB y no se pudo achicar. Probá con otra.`
+        );
+      data.set("file", file, file.name);
       const response = await fetch("/api/repair-access/attachments", {
         method: "POST",
         body: data
@@ -89,7 +96,7 @@ export function RepairAttachments({ orderId }: { orderId: string }) {
           />
         </label>
         <Button type="submit" disabled={pending} variant="secondary">
-          {pending ? "Subiendo..." : "Guardar foto privada"}
+          {pending ? "Subiendo…" : "Guardar foto privada"}
         </Button>
         {message ? (
           <p role="status" className="text-sm text-muted-foreground">
