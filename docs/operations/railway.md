@@ -55,17 +55,41 @@ La base de Railway no tiene el historial `supabase_migrations` (la copia trajo s
 
 ## Gasto
 
-- Límites del workspace (**Workspace → Usage → Set limits**): aviso por correo a los USD 20 y corte a los USD 30. Al llegar al corte Railway apaga **todos** los servicios del workspace hasta el ciclo siguiente. El plan Pro cobra USD 20 por mes e incluye USD 20 de uso: mientras el uso quede por debajo, la factura es USD 20.
-- El ciclo de facturación del workspace va del 18 de cada mes al 18 del siguiente.
-- Casi todo el gasto es memoria encendida las 24 horas. Ajustes del 08/12/2026 para bajarla:
-  - **PostgREST**: `GHCRTS=-N2 -A4m`. Sin esto el runtime de Haskell abre un hilo y una zona de memoria por cada núcleo del servidor de Railway (no del contenedor) y ocupaba 0,40 GB; con dos hilos, unos 0,02 GB.
-  - **Envoy**: arranca con `--concurrency 2` (comando de inicio `/usr/local/bin/supabase-secrets --service gateway -- /docker-entrypoint.sh --concurrency 2`). Por defecto abre un trabajador por núcleo del servidor; pasó de 0,17 GB a 0,05 GB.
-  - **Storage**: `NODE_OPTIONS=--max-old-space-size=160`.
-  - **Studio y Postgres Meta**: sin despliegue activo (ver "Usar Studio").
-  - La tienda (servicio `Tienda`) y la aplicación tienen **Serverless**.
-- Topes por servicio (memoria / CPU), con margen sobre lo que usan: aplicación y tienda 0,75 GB / 1; Postgres 1 GB / 1; PostgREST y Storage 0,5 GB / 0,5; GoTrue y Envoy 0,25 GB / 0,5. Railway cobra lo que se usa, no el tope: el tope solo evita que un error dispare el consumo.
-- La tarea de copia no consume: terminó y no queda corriendo.
-- Este repositorio es público: GitHub Actions no cobra sus minutos.
+Objetivo: que el workspace no pase de los USD 20 por mes del plan Pro, que ya incluyen USD 20 de uso. Después de los ajustes del 08/12/2026 el uso medido ronda los USD 8 a 9 por mes, así que la factura es el fijo de USD 20. El ciclo de facturación va del 18 de cada mes al 18 del siguiente.
+
+El control tiene cuatro capas. Cada una frena lo que se le escapa a la anterior.
+
+**1. Solo corre lo necesario.** Casi todo el gasto es memoria encendida las 24 horas:
+
+- **PostgREST**: `GHCRTS=-N2 -A4m`. Sin esto el runtime de Haskell abre un hilo y una zona de memoria por cada núcleo del servidor de Railway (no del contenedor) y ocupaba 0,40 GB; con dos hilos, unos 0,02 GB.
+- **Envoy**: arranca con `--concurrency 2` (comando de inicio `/usr/local/bin/supabase-secrets --service gateway -- /docker-entrypoint.sh --concurrency 2`). Por defecto abre un trabajador por núcleo del servidor; pasó de 0,17 GB a 0,05 GB.
+- **Storage**: `NODE_OPTIONS=--max-old-space-size=160`.
+- **Studio y Postgres Meta**: sin despliegue activo (ver "Usar Studio").
+- La tienda (servicio `Tienda`) y la aplicación tienen **Serverless**.
+- La tarea de copia y la de fotos de la tienda terminaron y no quedan corriendo.
+
+**2. Topes por servicio** (memoria / CPU), con margen sobre lo que usan: aplicación y tienda 0,75 GB / 1; Postgres 1 GB / 1; PostgREST y Storage 0,5 GB / 0,5; GoTrue y Envoy 0,25 GB / 0,5. Railway cobra lo que se usa, no el tope: el tope solo evita que un error dispare el consumo.
+
+**3. Alertas por correo** (monitores en **Observability → Dashboard**, creados el 09/12/2026). Avisan cuando algo vuelve a consumir de más, antes de que se note en la factura:
+
+| Bloque del tablero                          | Servicios                                                     | Avisa si pasa de | Qué suele significar                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| Memoria de API, puerta y login              | PostgREST, Envoy, GoTrue                                      | 0,15 GB          | Se perdió `GHCRTS` o `--concurrency`, por ejemplo al reconstruir desde la plantilla.     |
+| Servicios que deben estar apagados          | Studio, Postgres Meta, `Migracion Supabase`, tarea de fotos   | 0,05 GB          | Studio quedó encendido después de una migración. Apagarlo (ver "Usar Studio").           |
+| Memoria de gestión, tienda, base y archivos | Aplicación, Tienda, Postgres, Storage                         | 0,65 GB          | Un servicio se acerca a su tope: revisar sus registros antes de que Railway lo reinicie. |
+| Disco de la base y del panel                | Los dos volúmenes                                             | 5 GB             | La base creció mucho (el 09/12/2026 usaba 1,2 GB).                                       |
+
+El tablero suma el bloque **Gasto del proyecto en el ciclo**. El otro proyecto del workspace está apagado y tiene su propia alerta si se enciende algún servicio.
+
+**4. Límites del workspace** (**Workspace → Usage → Update limits**; solo los cambia un administrador):
+
+- Cómputo: aviso por correo y corte. Al llegar al corte Railway apaga **todos** los servicios del workspace; es el último recurso, no el control de todos los días.
+- Agente de Railway: corte en USD 1 desde el 09/12/2026 (venía en USD 20). Su consumo se suma aparte del de cómputo.
+- Hasta el cierre del ciclo del 18/12/2026 el cómputo queda con aviso a USD 20 y corte a USD 30: ese ciclo ya había pasado los USD 20 antes de los ajustes, y bajar el corte apagaría todo. Al abrir el ciclo siguiente se baja a aviso de USD 12 y corte de USD 19, que con el dólar del agente da un máximo de USD 20.
+
+**Si llega una alerta o el aviso de USD 12:** abrir **Observability**, mirar "Memoria facturada por servicio" y comparar con los valores de arriba. Las causas vistas hasta ahora: Studio encendido, un servicio de la plantilla reconstruido sin sus variables, o Serverless desactivado en la aplicación o la tienda.
+
+Este repositorio es público: GitHub Actions no cobra sus minutos.
 
 **Cambiar variables de un servicio de la plantilla de Supabase.** Al guardar una variable, Railway vuelve a construir el servicio desde la rama `main` de la plantilla (`6ixfalls/supabase`), que puede traer versiones nuevas (así PostgREST pasó de 14.12 a 14.18 el 08/12/2026). Para cambiar solo la variable: guardarla sin desplegar (en el panel, cerrar el aviso de cambios sin aplicar; por la API, `skipDeploys`) y después **Redeploy** del último despliegue, que usa la misma versión.
 
