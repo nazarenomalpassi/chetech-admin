@@ -19,9 +19,12 @@ El sistema de gestión corre entero en el proyecto **chetech** del workspace **C
 | Supabase Storage | Archivos de las órdenes y de la tienda, guardados en el bucket `S3` del proyecto. |
 | Envoy | Puerta de entrada: es la dirección de `NEXT_PUBLIC_SUPABASE_URL`. |
 | Supabase Studio y Postgres Meta | Panel para mirar tablas y correr SQL. Apagados, sin despliegue activo (ver "Gasto"). |
-| Migracion Supabase | Tarea de una sola vez que copió la base y los archivos desde Supabase (`scripts/railway/migrator`). |
 
 La red privada de Railway entrega direcciones IPv6, así que cada servicio tiene que escuchar en IPv6. PostgREST escucha solo en IPv4 por defecto: necesita `PGRST_SERVER_HOST=*6`; sin eso Envoy responde 503 a todo lo que va a `/rest/v1`.
+
+La base no tiene acceso público desde el 09/12/2026 (se borró el proxy TCP, que recibía intentos de acceso fallidos). Para conectarse desde afuera, por ejemplo para un `pg_dump`, crear un proxy TCP temporal en **Postgres → Settings → Networking** y borrarlo al terminar. Las tareas de una sola vez (la copia desde Supabase y la de SQL puntual) también se borraron al terminar: guardaban credenciales.
+
+La tienda tiene la **caché de Railway** encendida (**Tienda → Settings → Edge**, HTML en automático y limpieza del HTML en cada despliegue). Sirve desde el borde lo que la tienda marca como público: inicio, fichas de producto, páginas fijas, imágenes y archivos de la página. Carrito, cuenta, ingreso, catálogo con filtros y pedidos llevan `private, no-store` y siempre llegan a la tienda. El encabezado `x-cache` dice `HIT`, `STALE`, `MISS` o `DYNAMIC`. La gestión no la usa: es privada y sus archivos van por URL firmadas, que no tienen que quedar guardadas en el borde.
 
 Realtime, Supavisor e Imgproxy no se instalaron: la mesa del taller consulta cada 25 segundos y no intenta conectarse al tiempo real salvo que `NEXT_PUBLIC_SUPABASE_REALTIME=on`; la aplicación no usa los otros dos.
 
@@ -51,7 +54,7 @@ La base de Railway no tiene el historial `supabase_migrations` (la copia trajo s
 
 ## La copia desde Supabase
 
-`scripts/railway/migrator/migrate.sh` borra la base de Railway, copia esquema, datos, usuarios, buckets, reglas de archivos y archivos, y al final compara la cantidad de filas de cada tabla entre las dos bases. Con `MIGRATE_MODE=check` solo se conecta y cuenta. **Después del corte la variable queda en `check`**: con `run`, un nuevo despliegue de la tarea borraría los datos cargados en Railway.
+El servicio de la copia se borró el 09/12/2026. Para repetirla hay que crear un servicio nuevo con raíz `scripts/railway/migrator` y sus variables. `scripts/railway/migrator/migrate.sh` borra la base de Railway, copia esquema, datos, usuarios, buckets, reglas de archivos y archivos, y al final compara la cantidad de filas de cada tabla entre las dos bases. Con `MIGRATE_MODE=check` solo se conecta y cuenta. **Después del corte la variable queda en `check`**: con `run`, un nuevo despliegue de la tarea borraría los datos cargados en Railway.
 
 ## Gasto
 
@@ -66,7 +69,8 @@ El control tiene cuatro capas. Cada una frena lo que se le escapa a la anterior.
 - **Storage**: `NODE_OPTIONS=--max-old-space-size=160`.
 - **Studio y Postgres Meta**: sin despliegue activo (ver "Usar Studio").
 - La tienda (servicio `Tienda`) y la aplicación tienen **Serverless**.
-- La tarea de copia y la de fotos de la tienda terminaron y no quedan corriendo.
+- Sin tareas de una sola vez guardadas: la copia desde Supabase y la de SQL puntual se borraron el 09/12/2026.
+- La tienda sirve desde la caché de Railway lo que es público (ver "Servicios"); esas visitas no gastan cómputo de la tienda.
 
 **2. Topes por servicio** (memoria / CPU), con margen sobre lo que usan: aplicación y tienda 0,75 GB / 1; Postgres 1 GB / 1; PostgREST y Storage 0,5 GB / 0,5; GoTrue y Envoy 0,25 GB / 0,5. Railway cobra lo que se usa, no el tope: el tope solo evita que un error dispare el consumo.
 
@@ -75,7 +79,7 @@ El control tiene cuatro capas. Cada una frena lo que se le escapa a la anterior.
 | Bloque del tablero                          | Servicios                                                     | Avisa si pasa de | Qué suele significar                                                                     |
 | ------------------------------------------- | ------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
 | Memoria de API, puerta y login              | PostgREST, Envoy, GoTrue                                      | 0,15 GB          | Se perdió `GHCRTS` o `--concurrency`, por ejemplo al reconstruir desde la plantilla.     |
-| Servicios que deben estar apagados          | Studio, Postgres Meta, `Migracion Supabase`, tarea de fotos   | 0,05 GB          | Studio quedó encendido después de una migración. Apagarlo (ver "Usar Studio").           |
+| Servicios que deben estar apagados          | Studio y Postgres Meta                                        | 0,05 GB          | Studio quedó encendido después de una migración. Apagarlo (ver "Usar Studio").           |
 | Memoria de gestión, tienda, base y archivos | Aplicación, Tienda, Postgres, Storage                         | 0,65 GB          | Un servicio se acerca a su tope: revisar sus registros antes de que Railway lo reinicie. |
 | Disco de la base y del panel                | Los dos volúmenes                                             | 5 GB             | La base creció mucho (el 09/12/2026 usaba 1,2 GB).                                       |
 
